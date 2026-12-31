@@ -14,10 +14,16 @@ All artifacts use `pom` packaging and share the same release version:
 
 ## Release to Maven Central
 
-The release process uses the Maven Release Plugin and Sonatype's OSSRH
-compatibility API:
+The release process uses the Maven Release Plugin and Sonatype's native
+`central-publishing-maven-plugin` (version `0.12.0`):
 
-**Prepare and tag → deploy signed POMs → transfer to Central Portal → publish.**
+**Prepare and tag → upload a signed bundle directly to Central Portal → publish.**
+
+The publishing extension is enabled only by the `release` profile, which
+`release:perform` activates automatically. Normal builds and snapshot deployment
+continue to use Maven's default lifecycle. The extension is inherited by the
+reactor modules so the bundle includes all three POMs; consumers of these parent
+POMs opt in by activating `release`.
 
 The examples below release `0.1.8` from `0.1.8-SNAPSHOT` and start the next
 development iteration at `0.1.9-SNAPSHOT`. Adjust these versions and the tag for
@@ -31,8 +37,8 @@ subsequent releases. Never reuse a version already published to Maven Central.
 - GPG with an available, valid private signing key and its public key published
   to a supported keyserver.
 - A Central Portal account authorized to publish under the registered namespace.
-  `release.http` currently uses `de.ofterdinger`; confirm this matches the
-  namespace shown in the Portal.
+  Confirm that the account can publish `de.ofterdinger.parents` under its
+  namespace at <https://central.sonatype.com/publishing/namespaces>.
 - A clean, up-to-date `main` branch with all intended release changes committed.
 
 Check the tools:
@@ -60,7 +66,7 @@ existing settings:
 <settings>
   <servers>
     <server>
-      <id>ossrh</id>
+      <id>central</id>
       <username>${env.MAVEN_USERNAME}</username>
       <password>${env.MAVEN_PASSWORD}</password>
     </server>
@@ -68,12 +74,13 @@ existing settings:
 </settings>
 ```
 
-The server ID `ossrh` must match the repository IDs in the root POM's
-`distributionManagement`. These endpoints are documented by Sonatype for the
-Maven Deploy Plugin:
+The server ID `central` matches the publishing plugin's `publishingServerId` and
+the snapshot repository ID in `distributionManagement`. If migrating an existing
+setup, replace the old `ossrh` server ID with `central`.
 
-- Release deployment via the OSSRH compatibility API:
-  `https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/`
+- Release publishing: the native plugin uses `https://central.sonatype.com` as
+  its default Portal base URL and uploads a deployment bundle through the Portal
+  API. No release repository URL is needed in `distributionManagement`.
 - Snapshot deployment and download:
   `https://central.sonatype.com/repository/maven-snapshots/`
 
@@ -86,8 +93,8 @@ snapshot URL. The `release` profile keeps their resolution disabled so a release
 does not consume snapshots. Do not use the retired `oss.sonatype.org` or
 `s01.oss.sonatype.org` repository URLs.
 
-For snapshot publishing, enable SNAPSHOTs for your namespace at
-<https://central.sonatype.com/publishing/namespaces> first.
+For snapshot publishing, first follow the [namespace enablement steps](#snapshot-deployment)
+below. Permission to publish releases does not automatically enable snapshots.
 
 ### 3. Configure GPG signing
 
@@ -171,15 +178,20 @@ This updates all three POMs to `0.1.8`, validates and commits the release, creat
 **The configured Release Plugin automatically pushes commits and the tag.**
 Ensure repository permissions and branch protections allow this operation.
 
-### 6. Deploy the tagged release
+### 6. Upload the tagged release
 
 ```bash
 mvn -B -ntp release:perform
 ```
 
 This checks out the release tag into `target/checkout`, activates the configured
-`release` profile, signs the POMs, and deploys them to Sonatype's compatibility
-staging endpoint.
+`release` profile, signs the POMs, and runs the `deploy` phase. The native
+publishing extension collects all three POMs and their signatures, generates
+checksums, creates a bundle, and uploads it directly to the Central Portal.
+
+By default the plugin waits for validation, **not publication**. Manual approval
+in the Portal is retained. The old compatibility API transfer, `release.http`,
+and same-public-IP requirement are no longer needed.
 
 **Do not run `release:clean` between real preparation and performance.**
 `release:perform` needs the generated `release.properties` file.
@@ -188,36 +200,36 @@ Do not substitute plain `mvn deploy` on `main`: after preparation, that branch
 contains the next development version and would deploy a snapshot rather than
 the tagged release.
 
-### 7. Transfer the deployment to the Central Portal
+#### Optional automatic publication
 
-A successful `release:perform` stages the files but does **not** publish them to
-Maven Central. Transfer the complete deployment using the request in
-`release.http`, or run:
+To publish automatically after validation and wait until publication completes,
+pass the plugin properties to the Maven invocation forked by `release:perform`:
 
 ```bash
-TOKEN=$(printf '%s:%s' "$MAVEN_USERNAME" "$MAVEN_PASSWORD" \
-  | base64 | tr -d '\n')
-
-curl --fail-with-body --request POST \
-  --header "Authorization: Bearer $TOKEN" \
-  "https://ossrh-staging-api.central.sonatype.com/manual/upload/defaultRepository/de.ofterdinger"
-
-unset TOKEN
+mvn -B -ntp release:perform \
+  -Darguments="-DautoPublish=true -DwaitUntil=published"
 ```
 
-- Confirm that `de.ofterdinger` is the exact registered namespace.
-- The bearer token is Base64-encoded **`tokenUsername:tokenPassword`**, not just
-  the token password. For `release.http`, the `.env` variable `TOKEN` must contain
-  this encoded value. Treat it as a secret; Base64 is not encryption.
-- Run the transfer from the **same public IP** used for deployment, preferably
-  immediately afterward on the same machine or CI runner. Avoid changing VPNs
-  or networks between these steps.
+Use this **instead of** the default `release:perform` command, only when you
+intend to skip manual approval.
 
-The request defaults to `user_managed`, which requires publication in the
-Portal. Adding `?publishing_type=automatic` requests automatic publication after
-successful validation; use that only if you intend to skip manual approval.
+#### Optional bundle-only check
 
-### 8. Publish and verify
+To create the signed release bundle without uploading or publishing it, run the
+following in a **separate checkout of the prepared release tag** (`v0.1.8` in
+this example), not on `main`:
+
+```bash
+mvn -B -ntp -Prelease -DskipUpload=true deploy
+```
+
+Inspect `target/central-publishing/central-bundle.zip` in that checkout. Do not use
+`skipPublishing` for this check: it excludes artifacts instead of creating a
+bundle. Then run the normal `release:perform` from the original checkout to
+upload. Using a separate checkout preserves its release metadata; a successful
+`release:perform` cleans that metadata, even when uploads are skipped.
+
+### 7. Publish and verify
 
 1. Open <https://central.sonatype.com/publishing>.
 2. Wait for validation and resolve any reported errors.
@@ -228,7 +240,8 @@ successful validation; use that only if you intend to skip manual approval.
    <https://repo.maven.apache.org/maven2/de/ofterdinger/parents/parent/0.1.8/parent-0.1.8.pom>.
 
 Published versions are immutable. Any later correction requires a new version.
-After successful publication, clean the local release metadata:
+A successful `release:perform` cleans its release metadata automatically. After
+successful publication, any remaining local release metadata can be cleaned:
 
 ```bash
 mvn -B -ntp release:clean
@@ -239,31 +252,66 @@ mvn -B -ntp release:clean
 - **Signing fails:** check the private key, its validity, `GPG_TTY`, and
   `gpg-agent`. Do not bypass signing to publish a release.
 - **Authentication fails with `401`:** check that you are using current Central
-  Portal token credentials, not legacy OSSRH credentials.
-- **Deployment is missing from the Portal:** check the transfer step and public
-  IP. If the IP changed, use the compatibility API's repository search and
-  repository-specific upload endpoints described in the documentation below.
+  Portal token credentials and that the `settings.xml` server ID is `central`.
+- **Deployment is missing from the Portal:** check the plugin's upload output and
+  deployment ID. Ensure the `release` profile is active and neither `skipUpload`
+  nor `skipPublishing` is enabled.
+- **Build succeeds but artifacts are not published:** the default plugin behavior
+  waits for validation only. Publish in the Portal or opt in to automatic
+  publication as described above.
 - **Preparation or deployment fails:** preserve release metadata and inspect
-  which Git and staging operations completed before retrying. Do not blindly
+  which Git and Portal operations completed before retrying. Do not blindly
   recreate an existing tag or restart preparation.
-- **An upload is incomplete:** inspect and, if necessary, drop the failed
-  compatibility staging repository before retrying. Dropping a Central Portal
-  deployment does not also drop its compatibility staging repository.
+- **Validation fails:** inspect the deployment errors in the Portal. Check that
+  all POMs and signatures are present and the public signing key is available.
 
 ### GitHub Actions
 
 `.github/workflows/ci.yml` verifies the build. The
 `.github/workflows/publish_snapshot.yml` workflow deploys snapshots using
 `OSSRH_USERNAME` and `OSSRH_TOKEN` secrets, whose values must be Central Portal
-token credentials.
+token credentials. These existing secret names are retained; the workflow now
+generates a Maven server entry named `central`.
 
 There is currently no release-publishing workflow. Pushing a release tag does
 not publish to Maven Central. If automating releases, configure GPG signing and
-perform the deployment and Portal transfer on the same runner.
+Central Portal credentials for the Maven Release Plugin's forked build. No
+separate transfer request is needed.
 
-### References
+## Snapshot deployment
 
-- [Sonatype OSSRH compatibility API](https://central.sonatype.org/publish/publish-portal-ossrh-staging-api/)
+Before the first snapshot deployment, enable snapshots for the owning namespace
+in the Central Portal:
+
+1. Open <https://central.sonatype.com/publishing/namespaces>.
+2. Find the namespace covering `de.ofterdinger.parents` and open its dropdown menu.
+3. Select **Enable SNAPSHOTs** and then **Confirm**.
+4. Check that the namespace displays the **SNAPSHOTs enabled** badge.
+
+This is a Portal account setting, not something Maven can enable through the POM.
+See [Sonatype's namespace enablement instructions](https://central.sonatype.org/publish/publish-portal-snapshots/#enabling-snapshot-releases-for-your-namespace).
+
+With the `central` server credentials configured as above and the project version
+ending in `-SNAPSHOT`, deploy from the repository root:
+
+```bash
+mvn -B -ntp deploy
+```
+
+Without the `release` profile, this project uses the standard Maven Deploy Plugin
+to upload all three POMs to
+`https://central.sonatype.com/repository/maven-snapshots/`. Sonatype documents this
+as a supported snapshot publishing method. The native Central Publishing Plugin
+also supports snapshots since version `0.7.0`, but it is intentionally scoped to
+the `release` profile here.
+
+Snapshot uploads do not undergo Portal release validation or require a manual
+publication step. They are not final releases in Maven Central's download
+repository and are cleaned up after a retention period (currently 90 days).
+
+## References
+
+- [Sonatype native Central Publishing Maven Plugin](https://central.sonatype.org/publish/publish-portal-maven/)
 - [Central Portal snapshot publishing and download](https://central.sonatype.org/publish/publish-portal-snapshots/)
 - [Maven Central publishing requirements](https://central.sonatype.org/publish/requirements/)
 - [Maven Release Plugin: prepare](https://maven.apache.org/maven-release/maven-release-plugin/prepare-mojo.html)
