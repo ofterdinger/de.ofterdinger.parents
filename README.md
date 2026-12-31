@@ -69,11 +69,25 @@ existing settings:
 ```
 
 The server ID `ossrh` must match the repository IDs in the root POM's
-`distributionManagement`. The configured endpoints are:
+`distributionManagement`. These endpoints are documented by Sonatype for the
+Maven Deploy Plugin:
 
-- Releases:
+- Release deployment via the OSSRH compatibility API:
   `https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/`
-- Snapshots: `https://central.sonatype.com/repository/maven-snapshots/`
+- Snapshot deployment and download:
+  `https://central.sonatype.com/repository/maven-snapshots/`
+
+Published releases are downloaded from `https://repo.maven.apache.org/maven2/`,
+which Maven uses by default. This is a download repository, **not a deployment
+endpoint**; do not use it in `distributionManagement`.
+
+The snapshot dependency and plugin repositories use the same Central Portal
+snapshot URL. The `release` profile keeps their resolution disabled so a release
+does not consume snapshots. Do not use the retired `oss.sonatype.org` or
+`s01.oss.sonatype.org` repository URLs.
+
+For snapshot publishing, enable SNAPSHOTs for your namespace at
+<https://central.sonatype.com/publishing/namespaces> first.
 
 ### 3. Configure GPG signing
 
@@ -250,6 +264,7 @@ perform the deployment and Portal transfer on the same runner.
 ### References
 
 - [Sonatype OSSRH compatibility API](https://central.sonatype.org/publish/publish-portal-ossrh-staging-api/)
+- [Central Portal snapshot publishing and download](https://central.sonatype.org/publish/publish-portal-snapshots/)
 - [Maven Central publishing requirements](https://central.sonatype.org/publish/requirements/)
 - [Maven Release Plugin: prepare](https://maven.apache.org/maven-release/maven-release-plugin/prepare-mojo.html)
 - [Maven Release Plugin: perform](https://maven.apache.org/maven-release/maven-release-plugin/perform-mojo.html)
