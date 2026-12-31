@@ -69,6 +69,9 @@ existing settings:
       <id>central</id>
       <username>${env.MAVEN_USERNAME}</username>
       <password>${env.MAVEN_PASSWORD}</password>
+      <repositoryOrigins>
+        <repositoryOrigin>https://central.sonatype.com</repositoryOrigin>
+      </repositoryOrigins>
     </server>
   </servers>
 </settings>
@@ -77,6 +80,12 @@ existing settings:
 The server ID `central` matches the publishing plugin's `publishingServerId` and
 the snapshot repository ID in `distributionManagement`. If migrating an existing
 setup, replace the old `ossrh` server ID with `central`.
+
+The explicit `repositoryOrigins` binding is required with this setup on Maven
+3.10+. Without it, Maven binds the ID `central` to its built-in download
+repository at `https://repo.maven.apache.org` and withholds credentials from the
+snapshot deployment endpoint, resulting in HTTP `401`. Do not disable Maven's
+credential-origin checks to work around this.
 
 - Release publishing: the native plugin uses `https://central.sonatype.com` as
   its default Portal base URL and uploads a deployment bundle through the Portal
@@ -253,6 +262,9 @@ mvn -B -ntp release:clean
   `gpg-agent`. Do not bypass signing to publish a release.
 - **Authentication fails with `401`:** check that you are using current Central
   Portal token credentials and that the `settings.xml` server ID is `central`.
+  For snapshot deployment on Maven 3.10+, also check that its `repositoryOrigins`
+  includes `https://central.sonatype.com`. If credentials are still rejected,
+  generate a fresh Portal token and update both the token username and password.
 - **Deployment is missing from the Portal:** check the plugin's upload output and
   deployment ID. Ensure the `release` profile is active and neither `skipUpload`
   nor `skipPublishing` is enabled.
@@ -271,7 +283,12 @@ mvn -B -ntp release:clean
 `.github/workflows/publish_snapshot.yml` workflow deploys snapshots using
 `OSSRH_USERNAME` and `OSSRH_TOKEN` secrets, whose values must be Central Portal
 token credentials. These existing secret names are retained; the workflow now
-generates a Maven server entry named `central`.
+generates a Maven server entry named `central`, explicitly bound to
+`https://central.sonatype.com` using setup-java's
+`mvn-server-repository-origins` input. It fails before deployment if either secret
+is unavailable or empty. Repository secrets are normally unavailable to workflows
+triggered by pull requests from forks; use a trusted run such as
+`workflow_dispatch` rather than exposing publishing credentials to untrusted code.
 
 There is currently no release-publishing workflow. Pushing a release tag does
 not publish to Maven Central. If automating releases, configure GPG signing and

@@ -24,12 +24,19 @@ jobs:
           server-id: central
           server-username-env-var: MAVEN_USERNAME
           server-password-env-var: MAVEN_PASSWORD
+          mvn-server-repository-origins: |
+            central:https://central.sonatype.com
       - name: Setup Maven
         uses: stCarolas/setup-maven@d6af6abeda15e98926a57b5aa970a96bb37f97d1 # v5
         with:
           maven-version: 3.10.3
       - name: Deploy artifacts
-        run: mvn --batch-mode -ntp deploy
+        run: |
+          if [[ -z "$MAVEN_USERNAME" || -z "$MAVEN_PASSWORD" ]]; then
+            echo "::error::Set OSSRH_USERNAME and OSSRH_TOKEN to a Central Portal token username and password, and ensure secrets are available to this workflow run."
+            exit 1
+          fi
+          mvn --batch-mode -ntp deploy
         env:
           MAVEN_USERNAME: ${{ secrets.OSSRH_USERNAME }}
           MAVEN_PASSWORD: ${{ secrets.OSSRH_TOKEN }}
