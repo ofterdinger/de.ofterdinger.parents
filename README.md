@@ -113,19 +113,56 @@ On macOS, install GPG if necessary:
 brew install gnupg
 ```
 
-Import your existing signing key, or create one if you do not have one. Check
-that the intended private key is available:
+Import your existing signing key. If you do not have one, create it locally:
 
 ```bash
-gpg --list-secret-keys --keyid-format LONG
+gpg --full-generate-key
+```
+
+For a new key, RSA with 4096 bits is a suitable choice. Enter your name/email,
+choose an expiration date, and protect the key with a strong passphrase.
+
+List your private signing keys and their fingerprints:
+
+```bash
+gpg --list-secret-keys --keyid-format LONG --fingerprint
 export GPG_TTY=$(tty)
 ```
 
-Publish the public key, replacing `YOUR_KEY_ID` with your signing key ID:
+The fingerprint is the long hexadecimal string directly below the `sec` line.
+Choose the key associated with your name/email. Replace `YOUR_FINGERPRINT` below
+with that actual value, removing any spaces. The fingerprint identifies the key;
+it is not the private key itself.
+
+Publish the corresponding public key so Sonatype can validate signatures:
 
 ```bash
-gpg --keyserver hkps://keyserver.ubuntu.com --send-keys YOUR_KEY_ID
+gpg --keyserver hkps://keyserver.ubuntu.com --send-keys YOUR_FINGERPRINT
 ```
+
+For GitHub Actions, export the private key. On macOS, copy it directly to the
+clipboard rather than creating a file in the repository:
+
+```bash
+gpg --armor --export-secret-keys YOUR_FINGERPRINT | pbcopy
+```
+
+Enter your passphrase if prompted. Paste the complete exported value into the
+GitHub Actions secret **`MAVEN_GPG_PRIVATE_KEY`**, including the
+`-----BEGIN PGP PRIVATE KEY BLOCK-----` and
+`-----END PGP PRIVATE KEY BLOCK-----` lines. Store the key's passphrase separately
+as **`MAVEN_GPG_PASSPHRASE`**. See the GitHub setup instructions below for where to
+add these secrets.
+
+Clear the clipboard after pasting:
+
+```bash
+pbcopy </dev/null
+```
+
+Never commit, log, or share the private key. Keep a secure backup of the key and
+passphrase. Sonatype only needs the public key; it cannot provide your private
+key or recover it from the fingerprint.
 
 Use `gpg-agent` to handle the passphrase rather than passing it on the command
 line. If you have multiple signing keys, configure the Maven GPG Plugin to use
@@ -298,11 +335,15 @@ does not trigger publication.
 
 #### One-time release setup
 
-1. Create a GitHub environment named **`maven-central`** under repository
-   **Settings → Environments**. Configure required reviewers and restrict
+1. Open the **repository's** Settings tab, not your personal account settings.
+   Select **Environments → New environment** and create **`maven-central`**.
+   You can also open the [repository environment settings](https://github.com/ofterdinger/de.ofterdinger.parents/settings/environments)
+   directly. Configure required reviewers and restrict
    deployment branches to **`main`** before running the workflow. The workflow
    names the environment, but does not configure its protection rules for you.
-2. Add the following secrets to that environment:
+   If Settings is missing, you need repository administrator access. Environment
+   availability also depends on the GitHub plan for private repositories.
+2. Open the `maven-central` environment and add the following environment secrets:
 
    | Secret | Value |
    | --- | --- |
@@ -310,14 +351,18 @@ does not trigger publication.
    | `OSSRH_TOKEN` | Central Portal token password |
    | `MAVEN_GPG_PRIVATE_KEY` | ASCII-armored private signing key |
    | `MAVEN_GPG_PASSPHRASE` | Signing key passphrase |
-   | `RELEASE_GITHUB_TOKEN` (optional) | Approved GitHub token with repository contents write access, if the default token cannot push release commits and tags |
+   | `RELEASE_GITHUB_TOKEN` | Token for an approved administrator/bypass identity; needed when the default token cannot push to protected `main` (see below) |
 
-   Existing repository-level secrets may also be used; environment secrets with
-   the same names take precedence. Export the private key locally with
-   `gpg --armor --export-secret-keys YOUR_KEY_ID` and store the output directly as
-   a secret, never in a repository file or workflow log. The public key must be
-   available on a supported keyserver, and the Portal token owner must have
-   publishing rights for the namespace.
+   Alternatively, add repository-level secrets under **Settings → Secrets and
+   variables → Actions → New repository secret**. Environment secrets with the
+   same names take precedence, so update an existing environment secret rather
+   than expecting a repository secret to override it. Repository secrets do not
+   replace the environment's approval rules; the workflow still references
+   `maven-central`.
+
+   Follow the GPG instructions above to export the private key securely. The
+   public key must be available on a supported keyserver, and the Portal token
+   owner must have publishing rights for the namespace.
 3. Ensure branch and tag rules permit the approved release identity to push.
    The workflow requests `contents: write` and uses the default `GITHUB_TOKEN`
    unless `RELEASE_GITHUB_TOKEN` is configured. Repository rules still apply;
@@ -329,6 +374,51 @@ global Git credential helper, so both preparation pushes and the fresh checkout
 created by `release:perform` authenticate with the same token. Signing uses the
 Maven GPG Plugin's Bouncy Castle signer, with the key and passphrase supplied
 through environment variables rather than command-line arguments.
+
+#### Protected main: configure the release token
+
+If **Prepare release** fails with an error such as:
+
+```text
+GH006: Protected branch update failed for refs/heads/main
+2 of 2 required status checks are expected
+```
+
+the signing key is not necessarily the problem. Maven creates a new release
+commit and pushes it directly to `main`. The required **Build with Java 21** and
+**Build with Java 25** checks have not run on that new commit, and the default
+`GITHUB_TOKEN` cannot bypass the protection. The signed build inside the release
+job does not satisfy those separate status checks.
+
+Where repository policy permits administrators to bypass those checks, create a
+token from an account that already has **repository admin access**:
+
+1. Open your personal **Settings → Developer settings → Personal access tokens →
+   Fine-grained tokens → Generate new token**. This is personal account settings,
+   unlike the repository settings used to store secrets.
+2. Set a token name and an appropriate expiration date.
+3. Select **Resource owner: `ofterdinger`**.
+4. Under **Repository access**, choose **Only select repositories**, then select
+   **`de.ofterdinger.parents`**.
+5. Under **Permissions**, expand **Repository permissions**, or use **Add
+   permissions** and search for **Contents**. Set **Contents → Read and write**.
+   The `Contents` permission is available for fine-grained tokens, not classic
+   tokens. You can use this [prefilled token creation link](https://github.com/settings/personal-access-tokens/new?name=Maven%20Release&target_name=ofterdinger&contents=write)
+   to select the resource owner and Contents write permission, then verify the
+   repository selection and expiration before generating it.
+6. Generate the token, obtain organization approval if required, and copy it
+   directly into the Actions secret **`RELEASE_GITHUB_TOKEN`** in `maven-central`
+   or the repository secrets described above. Do not commit or share the token.
+7. Start a new **Release** workflow run after checking that no release tag or
+   published version was left by the failed attempt.
+
+The workflow already uses `RELEASE_GITHUB_TOKEN` when provided; no workflow edit
+is needed. **Contents: Read and write does not grant admin access or bypass
+permission.** The token owner's existing role and the repository's protection
+rules determine whether the push is allowed. If administrators are also subject
+to the checks, an admin token alone will not fix the failure: use an explicitly
+approved release identity/bypass policy or a pull-request-based release process.
+Keep the required checks enabled.
 
 #### Run a release from github.com
 
