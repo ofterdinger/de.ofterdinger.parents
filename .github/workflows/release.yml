@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       release-version:
-        description: Release version (e.g. 0.1.8)
-        required: true
+        description: Optional override; defaults to the POM version without -SNAPSHOT
+        required: false
         type: string
       development-version:
-        description: Next development version (e.g. 0.1.9-SNAPSHOT)
-        required: true
+        description: Optional override; defaults to the next patch version with -SNAPSHOT
+        required: false
         type: string
 
 permissions:
@@ -66,12 +66,14 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           gh auth setup-git --hostname github.com --force
+          version_args=()
+          [[ -z "$RELEASE_VERSION" ]] || version_args+=("-DreleaseVersion=$RELEASE_VERSION")
+          [[ -z "$DEVELOPMENT_VERSION" ]] || version_args+=("-DdevelopmentVersion=$DEVELOPMENT_VERSION")
           mvn -B -ntp release:prepare \
-            -DreleaseVersion="$RELEASE_VERSION" \
-            -DdevelopmentVersion="$DEVELOPMENT_VERSION" \
-            -Dtag="v$RELEASE_VERSION" \
+            "${version_args[@]}" \
             -DpreparationProfiles=release \
             -Darguments="-Dgpg.signer=bc -Dgpg.bestPractices=true"
+          echo "RELEASE_TAG=$(sed -n 's/^scm.tag=//p' release.properties)" >> "$GITHUB_ENV"
 
       - name: Publish to Maven Central
         run: |
@@ -80,8 +82,8 @@ jobs:
 
       - name: Create GitHub Release
         run: |
-          gh release create "v$RELEASE_VERSION" \
+          gh release create "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            --title "v$RELEASE_VERSION" \
+            --title "$RELEASE_TAG" \
             --generate-notes

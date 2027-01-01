@@ -424,15 +424,25 @@ Keep the required checks enabled.
 
 1. Merge all intended release changes into `main` and wait for CI to pass.
 2. Select **Actions → Release → Run workflow** and choose branch **`main`**.
-3. Enter the release version, for example **`0.1.8`**, and the next development
-   version, for example **`0.1.9-SNAPSHOT`**.
+3. Leave both version inputs empty to use Maven's defaults, or enter either one
+   to override it:
+   - **Release version:** the root POM version with `-SNAPSHOT` removed.
+   - **Development version:** the next patch version after the selected release,
+     with `-SNAPSHOT` appended.
 4. Approve the `maven-central` environment deployment when prompted.
 5. Check the workflow logs, the GitHub Release, and Maven Central.
 
-Choose an unused release version and a newer development version ending in
-`-SNAPSHOT`. The workflow relies on Maven's standard release checks and
-`release:prepare`'s signed `clean verify` build; there are no custom validation
-scripts or duplicate verification steps.
+For example, a POM version of `0.1.9-SNAPSHOT` produces release **`0.1.9`**, tag
+**`v0.1.9`**, and next development version **`0.1.10-SNAPSHOT`**. If only the release
+version is overridden to `0.2.0`, the default next version is `0.2.1-SNAPSHOT`.
+The workflow uses Maven Release Plugin's existing version policy and tag format,
+then reads the actual tag from `release.properties` for GitHub Release creation;
+no custom version-calculation script is needed.
+
+Ensure the selected release version is unused and any explicit development
+version is newer and ends in `-SNAPSHOT`. The workflow relies on Maven's standard
+release checks and the signed `clean verify` build from `release:prepare`; there
+are no custom validation scripts or duplicate verification steps.
 
 Only one release job runs at a time; a new request does not automatically cancel
 an active release. This workflow opts in to automatic Portal publication, unlike
