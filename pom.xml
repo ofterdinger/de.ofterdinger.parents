@@ -3,7 +3,7 @@
 
   <groupId>de.ofterdinger.parents</groupId>
   <artifactId>parent</artifactId>
-  <version>0.1.8</version>
+  <version>0.1.9-SNAPSHOT</version>
   <packaging>pom</packaging>
 
   <name>de.ofterdinger.parents - parent</name>
@@ -14,7 +14,7 @@
     <connection>scm:git:https://github.com/ofterdinger/de.ofterdinger.parents.git</connection>
     <developerConnection>scm:git:https://github.com/ofterdinger/de.ofterdinger.parents.git</developerConnection>
     <url>https://github.com/ofterdinger/de.ofterdinger.parents</url>
-    <tag>v0.1.8</tag>
+    <tag>HEAD</tag>
   </scm>
 
   <licenses>
