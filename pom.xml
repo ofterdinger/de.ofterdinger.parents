@@ -11,8 +11,8 @@
   <url>https://github.com/ofterdinger/de.ofterdinger.parent</url>
 
   <scm>
-    <connection>scm:git:git@github.com:ofterdinger/de.ofterdinger.parents</connection>
-    <developerConnection>scm:git:git@github.com:ofterdinger/de.ofterdinger.parents</developerConnection>
+    <connection>scm:git:https://github.com/ofterdinger/de.ofterdinger.parents.git</connection>
+    <developerConnection>scm:git:https://github.com/ofterdinger/de.ofterdinger.parents.git</developerConnection>
     <url>https://github.com/ofterdinger/de.ofterdinger.parents</url>
     <tag>HEAD</tag>
   </scm>

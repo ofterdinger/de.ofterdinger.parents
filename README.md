@@ -32,7 +32,7 @@ subsequent releases. Never reuse a version already published to Maven Central.
 ### 1. Prerequisites
 
 - Maven **3.10.3 or newer** and JDK **21 or newer**, as required by the root POM.
-- Git and SSH credentials that can clone and push to
+- Git credentials that can clone and push over HTTPS to
   `ofterdinger/de.ofterdinger.parents`.
 - GPG with an available, valid private signing key and its public key published
   to a supported keyserver.
@@ -290,10 +290,88 @@ is unavailable or empty. Repository secrets are normally unavailable to workflow
 triggered by pull requests from forks; use a trusted run such as
 `workflow_dispatch` rather than exposing publishing credentials to untrusted code.
 
-There is currently no release-publishing workflow. Pushing a release tag does
-not publish to Maven Central. If automating releases, configure GPG signing and
-Central Portal credentials for the Maven Release Plugin's forked build. No
-separate transfer request is needed.
+The `.github/workflows/release.yml` workflow implements a manually triggered
+release from `main`. It prepares and pushes the release tag and next development
+version, publishes all three POMs to Maven Central, waits for publication, and
+then creates a GitHub Release with generated release notes. Pushing a tag alone
+does not trigger publication.
+
+#### One-time release setup
+
+1. Create a GitHub environment named **`maven-central`** under repository
+   **Settings → Environments**. Configure required reviewers and restrict
+   deployment branches to **`main`** before running the workflow. The workflow
+   names the environment, but does not configure its protection rules for you.
+2. Add the following secrets to that environment:
+
+   | Secret | Value |
+   | --- | --- |
+   | `OSSRH_USERNAME` | Central Portal token username |
+   | `OSSRH_TOKEN` | Central Portal token password |
+   | `MAVEN_GPG_PRIVATE_KEY` | ASCII-armored private signing key |
+   | `MAVEN_GPG_PASSPHRASE` | Signing key passphrase |
+   | `RELEASE_GITHUB_TOKEN` (optional) | Approved GitHub token with repository contents write access, if the default token cannot push release commits and tags |
+
+   Existing repository-level secrets may also be used; environment secrets with
+   the same names take precedence. Export the private key locally with
+   `gpg --armor --export-secret-keys YOUR_KEY_ID` and store the output directly as
+   a secret, never in a repository file or workflow log. The public key must be
+   available on a supported keyserver, and the Portal token owner must have
+   publishing rights for the namespace.
+3. Ensure branch and tag rules permit the approved release identity to push.
+   The workflow requests `contents: write` and uses the default `GITHUB_TOKEN`
+   unless `RELEASE_GITHUB_TOKEN` is configured. Repository rules still apply;
+   do not disable protections merely to make a release pass. Where required,
+   use an appropriately authorized GitHub App or fine-grained token.
+
+The POM's SCM connections use HTTPS. The workflow configures GitHub CLI as a
+global Git credential helper, so both preparation pushes and the fresh checkout
+created by `release:perform` authenticate with the same token. Signing uses the
+Maven GPG Plugin's Bouncy Castle signer, with the key and passphrase supplied
+through environment variables rather than command-line arguments.
+
+#### Run a release from github.com
+
+1. Merge all intended release changes into `main` and wait for CI to pass.
+2. Select **Actions → Release → Run workflow** and choose branch **`main`**.
+3. Enter the release version, for example **`0.1.8`**, and the next development
+   version, for example **`0.1.9-SNAPSHOT`**.
+4. Approve the `maven-central` environment deployment when prompted.
+5. Check the workflow logs, the GitHub Release, and Maven Central.
+
+Choose an unused release version and a newer development version ending in
+`-SNAPSHOT`. The workflow relies on Maven's standard release checks and
+`release:prepare`'s signed `clean verify` build; there are no custom validation
+scripts or duplicate verification steps.
+
+Only one release job runs at a time; a new request does not automatically cancel
+an active release. This workflow opts in to automatic Portal publication, unlike
+the manual CLI process's default approval step. It does not use a separate
+compatibility API transfer.
+
+With the default `GITHUB_TOKEN`, release commits and tags generally do not
+trigger other push-based workflows. The release workflow verifies the signed
+build itself; if downstream workflows are required, configure an approved token
+whose events can trigger them.
+
+#### Recover from a failed release
+
+Read the failed step's GitHub Actions logs and inspect Git tags, `main`, and the
+Central Portal before retrying. The minimal workflow does not upload diagnostic
+artifacts or automatically resume partial releases.
+
+- If preparation never pushed a release commit or tag, resolve the error and
+  start a new run after confirming that `main` still has the expected snapshot.
+- If the release tag exists, do not blindly repeat preparation. Investigate any
+  incomplete Portal deployment. If the version is not published, upload from a
+  separate checkout of the release tag using the signed native publishing
+  process described above. Do not deploy the next snapshot from `main` instead.
+- If Central publication completed but GitHub Release creation failed, create
+  the GitHub Release for the existing tag through the UI or GitHub CLI; do not
+  republish the Maven artifacts.
+
+Maven Central versions are immutable. Never overwrite a tag or republish an
+already published version to recover from a failure.
 
 ## Snapshot deployment
 
